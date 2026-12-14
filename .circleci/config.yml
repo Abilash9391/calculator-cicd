@@ -7,6 +7,9 @@ executors:
   py:
     docker:
       - image: cimg/python:3.12
+  node:
+    docker:
+      - image: cimg/node:22.12
 
 # Image name on Docker Hub. DOCKERHUB_USERNAME comes from the "dockerhub" context.
 # Locally built image is always tagged calculator:ci.
@@ -52,6 +55,34 @@ jobs:
           path: htmlcov
           destination: coverage
 
+  frontend:
+    executor: node
+    working_directory: ~/project/frontend
+    steps:
+      - checkout:
+          path: ~/project
+      - restore_cache:
+          keys:
+            - npm-v1-{{ checksum "package-lock.json" }}
+      - run:
+          name: npm ci
+          command: npm ci
+      - save_cache:
+          key: npm-v1-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+      - run:
+          name: eslint
+          command: npm run lint
+      - run:
+          name: vitest
+          command: npm test
+      - run:
+          name: build (tsc + vite)
+          command: npm run build
+      - store_test_results:
+          path: test-results
+
   build-image:
     executor: py
     steps:
@@ -66,6 +97,30 @@ jobs:
             result=$(docker run --rm calculator:ci add 2 3)
             echo "add 2 3 -> $result"
             test "$result" = "5"
+      - run:
+          name: smoke test the web server
+          command: |
+            docker run -d --name web calculator:ci serve
+            # The remote Docker host is not reachable on localhost, so check from inside the container
+            for i in $(seq 1 15); do
+              if docker exec web python -c "
+            import json, urllib.request
+            req = urllib.request.Request(
+                'http://localhost:8000/api/calculate',
+                data=json.dumps({'operation': 'add', 'a': 2, 'b': 3}).encode(),
+                headers={'Content-Type': 'application/json'},
+            )
+            assert json.load(urllib.request.urlopen(req)) == {'result': 5}
+            assert '<div id=\"root\">' in urllib.request.urlopen('http://localhost:8000/').read().decode()
+            print('web smoke test passed')
+            "; then
+                docker rm -f web
+                exit 0
+              fi
+              sleep 1
+            done
+            docker logs web
+            exit 1
       - run:
           name: save image for the publish job
           command: |
@@ -112,8 +167,10 @@ workflows:
           filters: *release_tags
       - test:
           filters: *release_tags
+      - frontend:
+          filters: *release_tags
       - build-image:
-          requires: [lint, test]
+          requires: [lint, test, frontend]
           filters: *release_tags
 
       # CD 1: every merge to main pushes :<sha> and :latest automatically

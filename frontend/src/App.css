@@ -1,0 +1,44 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+main {
+  max-width: 36rem;
+  margin: 4rem auto;
+  padding: 2rem;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+h1 {
+  margin-top: 0;
+}
+form {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+input {
+  width: 7rem;
+}
+button {
+  background: #1f6feb;
+  color: #fff;
+  border-color: #1f6feb;
+  cursor: pointer;
+}
+.result {
+  font-size: 1.25rem;
+}
+.error {
+  color: #cf222e;
+}

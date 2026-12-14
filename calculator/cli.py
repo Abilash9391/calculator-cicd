@@ -1,4 +1,4 @@
-"""Command-line interface: python -m calculator add 2 3"""
+"""Command-line interface: python -m calculator add 2 3 (or: serve)"""
 
 import argparse
 import sys
@@ -26,6 +26,12 @@ def build_parser():
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["serve"]:
+        from calculator.web import serve
+
+        serve()
+        return 0
     args = build_parser().parse_args(argv)
     try:
         result = OPERATIONS[args.operation](args.a, args.b)

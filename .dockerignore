@@ -9,3 +9,7 @@ __pycache__
 coverage.xml
 htmlcov
 test-results
+frontend/node_modules
+frontend/dist
+frontend/test-results
+calculator/static
