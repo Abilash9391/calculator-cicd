@@ -1,0 +1,143 @@
+version: 2.1
+
+orbs:
+  python: circleci/python@2.1.1
+
+executors:
+  py:
+    docker:
+      - image: cimg/python:3.12
+
+# Image name on Docker Hub. DOCKERHUB_USERNAME comes from the "dockerhub" context.
+# Locally built image is always tagged calculator:ci.
+
+# By default CircleCI does not run jobs for git tags. Every job that should run
+# for a release tag (v1.0.0, ...) needs this filter.
+release_tags: &release_tags
+  tags:
+    only: /^v.*/
+
+jobs:
+  lint:
+    executor: py
+    steps:
+      - checkout
+      - python/install-packages:
+          pkg-manager: pip
+          pip-dependency-file: requirements-dev.txt
+      - run:
+          name: flake8
+          command: flake8 calculator tests
+
+  test:
+    executor: py
+    steps:
+      - checkout
+      - python/install-packages:
+          pkg-manager: pip
+          pip-dependency-file: requirements-dev.txt
+      - run:
+          name: pytest with coverage
+          command: |
+            mkdir -p test-results
+            pytest \
+              --cov=calculator \
+              --cov-report=xml \
+              --cov-report=html \
+              --cov-fail-under=90 \
+              --junitxml=test-results/junit.xml
+      - store_test_results:
+          path: test-results
+      - store_artifacts:
+          path: htmlcov
+          destination: coverage
+
+  build-image:
+    executor: py
+    steps:
+      - checkout
+      - setup_remote_docker
+      - run:
+          name: docker build
+          command: docker build -t calculator:ci .
+      - run:
+          name: smoke test the image
+          command: |
+            result=$(docker run --rm calculator:ci add 2 3)
+            echo "add 2 3 -> $result"
+            test "$result" = "5"
+      - run:
+          name: save image for the publish job
+          command: |
+            mkdir -p /tmp/workspace
+            docker save calculator:ci -o /tmp/workspace/image.tar
+      - persist_to_workspace:
+          root: /tmp/workspace
+          paths:
+            - image.tar
+
+  publish-image:
+    executor: py
+    steps:
+      - setup_remote_docker
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: load image
+          command: docker load -i /tmp/workspace/image.tar
+      - run:
+          name: push to Docker Hub
+          command: |
+            IMAGE="$DOCKERHUB_USERNAME/calculator"
+            echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+            TAGS="${CIRCLE_SHA1:0:7}"
+            if [ -n "$CIRCLE_TAG" ]; then
+              TAGS="$TAGS $CIRCLE_TAG"
+            else
+              TAGS="$TAGS latest"
+            fi
+
+            for tag in $TAGS; do
+              docker tag calculator:ci "$IMAGE:$tag"
+              docker push "$IMAGE:$tag"
+              echo "Pushed $IMAGE:$tag"
+            done
+
+workflows:
+  build-test-deploy:
+    jobs:
+      # CI: runs on every branch and on release tags
+      - lint:
+          filters: *release_tags
+      - test:
+          filters: *release_tags
+      - build-image:
+          requires: [lint, test]
+          filters: *release_tags
+
+      # CD 1: every merge to main pushes :<sha> and :latest automatically
+      - publish-image:
+          name: publish-main
+          context: dockerhub
+          requires: [build-image]
+          filters:
+            branches:
+              only: main
+
+      # CD 2: release tags (v*) wait for a manual approval in the CircleCI UI
+      - hold-release:
+          type: approval
+          requires: [build-image]
+          filters:
+            branches:
+              ignore: /.*/
+            <<: *release_tags
+      - publish-image:
+          name: publish-release
+          context: dockerhub
+          requires: [hold-release]
+          filters:
+            branches:
+              ignore: /.*/
+            <<: *release_tags
