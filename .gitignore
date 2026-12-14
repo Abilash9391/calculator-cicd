@@ -6,3 +6,6 @@ __pycache__/
 coverage.xml
 htmlcov/
 test-results/
+node_modules/
+frontend/dist/
+calculator/static/
