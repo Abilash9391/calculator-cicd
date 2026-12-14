@@ -94,3 +94,43 @@ jobs:
         with:
           name: frontend-test-results
           path: frontend/test-results/
+
+  build-image:
+    # Runs only after all three CI jobs pass (CircleCI: requires: [lint, test, frontend])
+    needs: [lint, test, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Docker is preinstalled on GitHub-hosted runners; no setup_remote_docker needed.
+      - name: docker build
+        run: docker build -t calculator:ci .
+      - name: Smoke test the CLI
+        run: |
+          result=$(docker run --rm calculator:ci add 2 3)
+          echo "add 2 3 -> $result"
+          test "$result" = "5"
+      - name: Smoke test the web server
+        run: |
+          docker run -d --name web -p 8000:8000 calculator:ci serve
+          # The runner can reach the container directly on localhost.
+          # --retry-connrefused keeps trying while uvicorn is still starting.
+          result=$(curl --fail --silent --show-error \
+            --retry 10 --retry-delay 1 --retry-connrefused \
+            -H 'Content-Type: application/json' \
+            -d '{"operation": "add", "a": 2, "b": 3}' \
+            http://localhost:8000/api/calculate)
+          echo "POST /api/calculate -> $result"
+          test "$result" = '{"result":5}'
+          curl --fail --silent --show-error http://localhost:8000/ | grep -q '<div id="root">'
+          echo "GET / -> React page served"
+      - name: Container logs
+        if: always()
+        run: docker logs web || true
+      - name: Save image for the publish jobs
+        run: docker save calculator:ci -o image.tar
+      # Jobs run on separate machines, so the image travels as an artifact.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docker-image
+          path: image.tar
+          retention-days: 1
